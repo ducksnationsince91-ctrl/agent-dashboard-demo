@@ -1,0 +1,83 @@
+services:
+  redpanda:
+    image: redpandadata/redpanda:v24.1.7
+    container_name: agent-dashboard-redpanda
+    command:
+      - redpanda
+      - start
+      - --mode=dev-container
+      - --smp=1
+      - --memory=1G
+      - --reserve-memory=0M
+      - --node-id=0
+      - --check=false
+      - --kafka-addr=PLAINTEXT://0.0.0.0:9092,OUTSIDE://0.0.0.0:19092
+      - --advertise-kafka-addr=PLAINTEXT://redpanda:9092,OUTSIDE://localhost:19092
+    ports:
+      - "19092:19092"
+      - "9644:9644"
+    volumes:
+      - redpanda_data:/var/lib/redpanda/data
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8
+    container_name: agent-dashboard-clickhouse
+    ports:
+      - "8123:8123"
+      - "9000:9000"
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+      - ./infra/clickhouse/init:/docker-entrypoint-initdb.d:ro
+    environment:
+      CLICKHOUSE_DB: agent_dashboard
+      CLICKHOUSE_USER: default
+      CLICKHOUSE_PASSWORD: ""
+
+  ingestion:
+    build:
+      context: .
+      dockerfile: services/ingestion/Dockerfile
+    container_name: agent-dashboard-ingestion
+    restart: unless-stopped
+    depends_on:
+      - redpanda
+      - clickhouse
+    environment:
+      REDPANDA_BROKER: redpanda:9092
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_USER: default
+      CLICKHOUSE_PASSWORD: ""
+      NODE_ENV: development
+
+  api:
+    build:
+      context: .
+      dockerfile: services/api/Dockerfile
+    container_name: agent-dashboard-api
+    restart: unless-stopped
+    depends_on:
+      - clickhouse
+    ports:
+      - "3001:3001"
+    environment:
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_USER: default
+      CLICKHOUSE_PASSWORD: ""
+      PORT: 3001
+      NODE_ENV: development
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    container_name: agent-dashboard-web
+    depends_on:
+      - api
+    ports:
+      - "5173:5173"
+    environment:
+      VITE_API_BASE_URL: http://localhost:3001
+
+volumes:
+  redpanda_data:
+  clickhouse_data:
